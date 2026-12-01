@@ -61,7 +61,7 @@ function Detail({ m }: { m: MetricSummaryDTO }) {
         </div>
         <div className="flex flex-wrap gap-2">
           {!m.archived ? (
-            <button className="btn btn-primary" onClick={() => openCapture(m.id)}>
+            <button className="btn btn-primary" onClick={() => openCapture({ metricId: m.id })}>
               <Plus size={15} strokeWidth={2.4} /> Registrar
             </button>
           ) : null}

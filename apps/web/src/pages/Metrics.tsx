@@ -108,7 +108,7 @@ function MetricRow({ m, first }: { m: MetricSummaryDTO; first: boolean }) {
       </div>
       {m.valueType !== "TEXT" ? <Sparkline values={m.spark} label={`Tendencia de ${m.name}`} /> : <span className="w-24 text-[12px] text-muted">{m.entriesToday ? "Hoy: sí" : ""}</span>}
       {!m.archived ? (
-        <button className="btn btn-sm" onClick={() => openCapture(m.id)} aria-label={`Registrar ${m.name}`}>
+        <button className="btn btn-sm" onClick={() => openCapture({ metricId: m.id })} aria-label={`Registrar ${m.name}`}>
           <Plus size={14} /> Registrar
         </button>
       ) : null}

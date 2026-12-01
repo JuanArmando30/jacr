@@ -4,9 +4,9 @@
 // "días" como DATE local calculada con users.timezone. Todas las tablas de dominio llevan user_id.
 
 generator client {
-  provider     = "prisma-client"
-  output       = "../src/generated/prisma"
-  moduleFormat = "esm"
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
   importFileExtension = "js"
 }
 
@@ -29,6 +29,8 @@ enum EntityType {
   ENGLISH_SESSION
   METRIC
   METRIC_ENTRY
+  HABIT_LOG
+  ROUTINE_RUN
 }
 
 enum MetricValueType {
@@ -70,6 +72,19 @@ enum DataSource {
   INTEGRATION
 }
 
+enum HabitTargetType {
+  BOOLEAN
+  COUNT
+  DURATION
+}
+
+/// DONE = meta del día cumplida · PARTIAL = registrado por debajo de la meta · SKIPPED = descanso
+enum HabitLogStatus {
+  DONE
+  PARTIAL
+  SKIPPED
+}
+
 // ───────────────────────────── Identidad ─────────────────────────────
 
 model User {
@@ -89,6 +104,10 @@ model User {
   metrics        MetricDefinition[]
   metricEntries  MetricEntry[]
   activityEvents ActivityEvent[]
+  habits         Habit[]
+  habitLogs      HabitLog[]
+  routines       Routine[]
+  routineRuns    RoutineRun[]
 
   @@map("users")
 }
@@ -129,7 +148,9 @@ model Area {
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  metrics MetricDefinition[]
+  metrics  MetricDefinition[]
+  habits   Habit[]
+  routines Routine[]
 
   @@unique([userId, name])
   @@map("areas")
@@ -228,4 +249,98 @@ model MetricEntry {
   @@index([definitionId, localDate])
   @@index([userId, localDate])
   @@map("metric_entries")
+}
+
+// ───────────────────────────── Hábitos y rutinas (etapa 2.1) ─────────────────────────────
+
+model Habit {
+  id           String          @id @default(uuid(7)) @db.Uuid
+  userId       String          @map("user_id") @db.Uuid
+  areaId       String?         @map("area_id") @db.Uuid
+  name         String
+  description  String?
+  /// { type: "daily" } | { type: "days", days: [1,3,5] } (1 = lunes) | { type: "weekly", times: 3 }
+  frequency    Json
+  targetType   HabitTargetType @default(BOOLEAN) @map("target_type")
+  targetValue  Decimal?        @map("target_value") @db.Decimal(10, 2)
+  unit         String?
+  startDate    DateTime        @map("start_date") @db.Date
+  order        Int             @default(0)
+  archivedAt   DateTime?       @map("archived_at") @db.Timestamptz(3)
+  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  area         Area?           @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  logs         HabitLog[]
+  routineItems RoutineItem[]
+
+  @@index([userId])
+  @@map("habits")
+}
+
+/// Un registro por hábito y día local. Sin registro = sin datos (nunca "fallo").
+model HabitLog {
+  id           String         @id @default(uuid(7)) @db.Uuid
+  userId       String         @map("user_id") @db.Uuid
+  habitId      String         @map("habit_id") @db.Uuid
+  date         DateTime       @db.Date
+  value        Decimal?       @db.Decimal(10, 2)
+  status       HabitLogStatus
+  note         String?
+  source       DataSource     @default(MANUAL)
+  routineRunId String?        @map("routine_run_id") @db.Uuid
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  habit        Habit          @relation(fields: [habitId], references: [id], onDelete: Cascade)
+  routineRun   RoutineRun?    @relation(fields: [routineRunId], references: [id], onDelete: SetNull)
+
+  @@unique([habitId, date])
+  @@index([userId, date])
+  @@map("habit_logs")
+}
+
+model Routine {
+  id          String        @id @default(uuid(7)) @db.Uuid
+  userId      String        @map("user_id") @db.Uuid
+  areaId      String?       @map("area_id") @db.Uuid
+  name        String
+  description String?
+  order       Int           @default(0)
+  archivedAt  DateTime?     @map("archived_at") @db.Timestamptz(3)
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  area        Area?         @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  items       RoutineItem[]
+  runs        RoutineRun[]
+
+  @@index([userId])
+  @@map("routines")
+}
+
+/// Paso de una rutina: un hábito o un paso libre (solo texto).
+model RoutineItem {
+  id        String  @id @default(uuid(7)) @db.Uuid
+  routineId String  @map("routine_id") @db.Uuid
+  order     Int
+  habitId   String? @map("habit_id") @db.Uuid
+  label     String?
+  routine   Routine @relation(fields: [routineId], references: [id], onDelete: Cascade)
+  habit     Habit?  @relation(fields: [habitId], references: [id], onDelete: Cascade)
+
+  @@index([routineId])
+  @@map("routine_items")
+}
+
+model RoutineRun {
+  id          String     @id @default(uuid(7)) @db.Uuid
+  userId      String     @map("user_id") @db.Uuid
+  routineId   String     @map("routine_id") @db.Uuid
+  date        DateTime   @db.Date
+  completedAt DateTime   @default(now()) @map("completed_at") @db.Timestamptz(3)
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  routine     Routine    @relation(fields: [routineId], references: [id], onDelete: Cascade)
+  habitLogs   HabitLog[]
+
+  @@unique([routineId, date])
+  @@map("routine_runs")
 }

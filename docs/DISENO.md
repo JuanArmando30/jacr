@@ -525,7 +525,7 @@ Cada etapa termina con: migraciones aplicadas, pruebas de API verdes, flujo e2e 
 
 > **Orden acordado (28 nov 2026):** primero se termina y publica EnglishPath, ya lista para conectarse con JACR (Etapa 0). Después se construye JACR.
 >
-> **✅ Etapa 0 cerrada (30 nov 2026):** EnglishPath en producción. **🚧 Etapa 1 implementada (1 dic 2026):** monorepo, Prisma 7 + Postgres (`prisma dev` en local, sin Docker; PGlite en pruebas), autenticación con sesiones revocables, áreas, etiquetas, métricas manuales con resúmenes y series, `activity_events` + XP, dashboard, captura rápida, paleta de comandos, exportación JSON y CI. Falta el primer despliegue.
+> **✅ Etapa 0 cerrada (30 nov 2026):** EnglishPath en producción. **🚧 Etapa 1 implementada (1 dic 2026):** monorepo, Prisma 7 + Postgres (`prisma dev` en local, sin Docker; PGlite en pruebas), autenticación con sesiones revocables, áreas, etiquetas, métricas manuales con resúmenes y series, `activity_events` + XP, dashboard, captura rápida, paleta de comandos, exportación JSON y CI. Desplegada en producción. **🚧 Etapa 2.1 (hábitos y rutinas) implementada (1 dic 2026)**; siguen 2.2 (tareas y proyectos) y 2.3 (objetivos, hitos y vista «Hoy»).
 
 | Etapa | Alcance | Criterio de "terminado" |
 |---|---|---|

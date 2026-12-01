@@ -1,6 +1,15 @@
 /** Estado del servidor con TanStack Query: caché, reintentos e invalidación tras cada cambio. */
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type {
+  DayState,
+  HabitInput,
+  HabitLogDTO,
+  HabitLogInput,
+  HabitLogStatus,
+  HabitSummaryDTO,
+  HabitUpdate,
+  RoutineDTO,
+  RoutineInput,
   AreaDTO,
   AreaInput,
   DashboardDTO,
@@ -279,5 +288,145 @@ export function useDeleteEntry() {
   return useMutation({
     mutationFn: ({ id }: { id: string; metricId: string }) => api.del<{ totalXp: number }>(`/entries/${id}`),
     onSuccess: (_d, v) => invalidateMetricData(qc, v.metricId),
+  });
+}
+
+// ───────────── Hábitos y rutinas ─────────────
+
+type HabitDetail = { habit: HabitSummaryDTO; calendar: { date: string; state: DayState; value: number | null }[] };
+
+export function useHabits(archived = false) {
+  return useQuery({
+    queryKey: ["habits", { archived }],
+    queryFn: async () => (await api.get<{ habits: HabitSummaryDTO[] }>(`/habits${archived ? "?archived=true" : ""}`)).habits,
+  });
+}
+
+export function useHabit(id: string | undefined) {
+  return useQuery({ queryKey: ["habit", id], queryFn: () => api.get<HabitDetail>(`/habits/${id}`), enabled: !!id });
+}
+
+export function useHabitLogs(id: string) {
+  return useInfiniteQuery({
+    queryKey: ["habit-logs", id],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => api.get<{ logs: HabitLogDTO[]; nextBefore: string | null }>(`/habits/${id}/logs?limit=30${pageParam ? `&before=${pageParam}` : ""}`),
+    getNextPageParam: (last) => last.nextBefore,
+  });
+}
+
+function invalidateHabitData(qc: QueryClient, habitId?: string) {
+  qc.invalidateQueries({ queryKey: ["dashboard"] });
+  qc.invalidateQueries({ queryKey: ["habits"] });
+  qc.invalidateQueries({ queryKey: ["routines"] });
+  qc.invalidateQueries({ queryKey: ["areas"] });
+  if (habitId) {
+    qc.invalidateQueries({ queryKey: ["habit", habitId] });
+    qc.invalidateQueries({ queryKey: ["habit-logs", habitId] });
+  } else {
+    qc.invalidateQueries({ queryKey: ["habit"] });
+    qc.invalidateQueries({ queryKey: ["habit-logs"] });
+  }
+}
+
+/**
+ * Actualización optimista: el check cambia al instante en las listas en caché; el servidor
+ * recalcula después la racha y la consistencia.
+ */
+function patchHabitCaches(qc: QueryClient, habitId: string, date: string, status: HabitLogStatus | null, value: number | null) {
+  const patch = (h: HabitSummaryDTO): HabitSummaryDTO => {
+    if (h.id !== habitId) return h;
+    const state: DayState = status === "DONE" ? "done" : status === "PARTIAL" ? "partial" : status === "SKIPPED" ? "skipped" : "empty";
+    const last14 = h.last14.map((d) => (d.date === date ? { ...d, state, value } : d));
+    const isToday = h.last14.at(-1)?.date === date;
+    return { ...h, last14, today: isToday ? { status, value } : h.today };
+  };
+  qc.setQueriesData<HabitSummaryDTO[]>({ queryKey: ["habits"] }, (old) => old?.map(patch));
+  qc.setQueryData<DashboardDTO>(["dashboard"], (old) => (old ? { ...old, habits: old.habits.map(patch) } : old));
+}
+
+export function useSetHabitLog() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ habitId, date, ...b }: { habitId: string; date: string } & HabitLogInput) =>
+      api.req<{ log: HabitLogDTO; xp: number; totalXp: number }>("PUT", `/habits/${habitId}/logs/${date}`, b),
+    onMutate: (v) => {
+      const status: HabitLogStatus = v.skipped ? "SKIPPED" : "DONE";
+      patchHabitCaches(qc, v.habitId, v.date, status, v.value ?? null);
+    },
+    onSettled: (_d, _e, v) => invalidateHabitData(qc, v.habitId),
+  });
+}
+
+export function useClearHabitLog() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ habitId, date }: { habitId: string; date: string }) => api.del<{ totalXp: number }>(`/habits/${habitId}/logs/${date}`),
+    onMutate: (v) => patchHabitCaches(qc, v.habitId, v.date, null, null),
+    onSettled: (_d, _e, v) => invalidateHabitData(qc, v.habitId),
+  });
+}
+
+export function useCreateHabit() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (b: HabitInput) => api.post<{ habit: HabitSummaryDTO }>("/habits", b),
+    onSuccess: () => invalidateHabitData(qc),
+  });
+}
+
+export function useUpdateHabit(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (b: HabitUpdate) => api.patch<{ habit: HabitSummaryDTO }>(`/habits/${id}`, b),
+    onSuccess: () => invalidateHabitData(qc, id),
+  });
+}
+
+export function useDeleteHabit() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.del(`/habits/${id}`),
+    onSuccess: () => invalidateHabitData(qc),
+  });
+}
+
+export function useRoutines(archived = false) {
+  return useQuery({
+    queryKey: ["routines", { archived }],
+    queryFn: async () => (await api.get<{ routines: RoutineDTO[] }>(`/routines${archived ? "?archived=true" : ""}`)).routines,
+  });
+}
+
+export function useSaveRoutine() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...b }: { id?: string } & Partial<RoutineInput> & { archived?: boolean }) =>
+      id ? api.patch<{ routine: RoutineDTO }>(`/routines/${id}`, b) : api.post<{ routine: RoutineDTO }>("/routines", b),
+    onSuccess: () => invalidateHabitData(qc),
+  });
+}
+
+export function useDeleteRoutine() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.del(`/routines/${id}`),
+    onSuccess: () => invalidateHabitData(qc),
+  });
+}
+
+export function useCompleteRoutine() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, date }: { id: string; date?: string }) => api.post<{ date: string; markedHabits: string[]; xp: number; totalXp: number }>(`/routines/${id}/complete`, date ? { date } : {}),
+    onSettled: () => invalidateHabitData(qc),
+  });
+}
+
+export function useUndoRoutine() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, date }: { id: string; date: string }) => api.del(`/routines/${id}/runs/${date}`),
+    onSettled: () => invalidateHabitData(qc),
   });
 }

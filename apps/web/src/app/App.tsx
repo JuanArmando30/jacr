@@ -3,6 +3,8 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-route
 import { ErrorBox, Spinner } from "../components/ui";
 import { useAuthStatus, useMe } from "../lib/queries";
 import { Dashboard } from "../pages/Dashboard";
+import { HabitDetail } from "../pages/HabitDetail";
+import { Habits } from "../pages/Habits";
 import { Login, Register } from "../pages/Auth";
 import { Metrics } from "../pages/Metrics";
 import { NotFound } from "../pages/NotFound";
@@ -40,6 +42,8 @@ function Gate() {
       <Route path="/bienvenida" element={<Onboarding />} />
       <Route element={<Layout user={me.data} />}>
         <Route index element={<Dashboard />} />
+        <Route path="habitos" element={<Habits />} />
+        <Route path="habitos/:id" element={<HabitDetail />} />
         <Route path="metricas" element={<Metrics />} />
         <Route path="metricas/:id" element={<Suspense fallback={<Spinner />}><MetricDetail /></Suspense>} />
         <Route path="ajustes" element={<SettingsPage />} />

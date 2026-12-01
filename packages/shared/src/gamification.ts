@@ -14,6 +14,10 @@ export const XP_PER_AREA_LEVEL = 250;
 export const XP_RULES = {
   /** Primer registro de una métrica en el día; los siguientes del mismo día no suman (evita inflar) */
   "metric.recorded": 5,
+  /** Hábito cumplido ese día (meta alcanzada) */
+  "habit.completed": 10,
+  /** Bono por completar una rutina */
+  "routine.completed": 5,
 } as const;
 
 export type ActivityType = keyof typeof XP_RULES;

@@ -1,5 +1,8 @@
-import type { DashboardDTO, MetricSummaryDTO } from "@jacr/shared";
-import { Check, Gauge, Plus } from "lucide-react";
+import type { DashboardDTO, HabitSummaryDTO, MetricSummaryDTO } from "@jacr/shared";
+import { useState } from "react";
+import { HabitCheck, habitDetail, HabitLogDialog, streakText, targetText, type LogTarget } from "../components/habitBits";
+import { RoutineCard } from "../components/RoutineCard";
+import { Check, Gauge, Plus, RefreshCw } from "lucide-react";
 import { Link } from "react-router";
 import { useApp } from "../app/Layout";
 import { Heatmap, HeatLegend, Sparkline } from "../components/charts";
@@ -28,10 +31,10 @@ export function Dashboard() {
       </div>
 
       <div className="flex flex-wrap items-start gap-6">
-        <TodayCard metrics={daily} hasAny={d.metrics.length > 0} />
+        <TodayCard d={d} metrics={daily} hasAny={d.metrics.length + d.habits.length > 0} />
         <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-6">
           {gam === "visible" ? <CharacterCard d={d} /> : null}
-          <WeekCard metrics={periodic} activeDays30={d.activeDays30} />
+          <WeekCard metrics={periodic} activeDays30={d.activeDays30} habits={d.habits} />
         </div>
       </div>
 
@@ -53,31 +56,58 @@ export function Dashboard() {
   );
 }
 
-function TodayCard({ metrics, hasAny }: { metrics: MetricSummaryDTO[]; hasAny: boolean }) {
+function TodayCard({ d, metrics, hasAny }: { d: DashboardDTO; metrics: MetricSummaryDTO[]; hasAny: boolean }) {
   const { openCapture } = useApp();
-  const done = metrics.filter((m) => m.entriesToday > 0).length;
+  const [logTarget, setLogTarget] = useState<LogTarget | null>(null);
+  // Hábitos que tocan hoy o que ya registraste hoy (los semanales aparecen mientras falte para la meta)
+  const habits = d.habits.filter((h) => h.dueToday || h.today.status !== null);
+  const routines = d.routines.filter((r) => !r.doneToday);
+  const habitsDone = habits.filter((h) => h.today.status === "DONE" || h.today.status === "SKIPPED").length;
+  const metricsDone = metrics.filter((m) => m.entriesToday > 0).length;
+  const total = habits.length + metrics.length;
+  const done = habitsDone + metricsDone;
+  const summary = [habits.length ? `${habitsDone} de ${habits.length} hábitos` : null, metrics.length ? `${metricsDone} de ${metrics.length} métricas` : null].filter(Boolean).join(" · ");
+
   return (
     <section className="card min-w-0 flex-[2_1_480px]" aria-labelledby="h-hoy">
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <h2 id="h-hoy" className="h2">
           Hoy
         </h2>
-        {metrics.length ? (
-          <span className="num text-[13px] text-muted">
-            {done} de {metrics.length} métricas diarias registradas
-          </span>
-        ) : null}
+        {summary ? <span className="num text-[13px] text-muted">{summary}</span> : null}
       </div>
-      {metrics.length ? (
+      {total || routines.length ? (
         <>
-          <div className="track mb-1.5 mt-3.5">
-            <div className="fill" style={{ width: `${(done / metrics.length) * 100}%`, background: "var(--hi)" }} />
-          </div>
+          {total ? (
+            <div className="track mb-1.5 mt-3.5">
+              <div className="fill" style={{ width: `${(done / total) * 100}%`, background: "var(--hi)" }} />
+            </div>
+          ) : null}
+          {routines.map((r) => (
+            <div key={r.id} className="row">
+              <RoutineCard routine={r} habits={d.habits} today={d.today} compact />
+            </div>
+          ))}
+          {habits.map((h) => (
+            <div key={h.id} className="row">
+              <HabitCheck habit={h} date={d.today} onOpenLog={setLogTarget} />
+              <div className="min-w-0 flex-1">
+                <Link to={`/habitos/${h.id}`} className={`no-underline hover:underline ${h.today.status === "DONE" ? "text-muted line-through" : "text-ink"}`}>
+                  {h.name}
+                </Link>
+                <div className="text-[12px] text-muted">
+                  {h.today.status === "PARTIAL" ? `${h.today.value} de ${targetText(h)} · ` : h.today.status === "SKIPPED" ? "Descanso · " : ""}
+                  {habitDetail(h)}
+                </div>
+              </div>
+              {h.streak.current > 1 ? <span className="tag num">{streakText(h)}</span> : null}
+            </div>
+          ))}
           {metrics.map((m) => {
             const on = m.entriesToday > 0;
             return (
               <div key={m.id} className="row">
-                <span className={`check ${on ? "on" : ""}`} aria-label={on ? "Registrada hoy" : "Sin registro hoy"} role="img">
+                <span className={`check ${on ? "on" : ""}`} aria-label={on ? "Registrada hoy" : "Sin registro hoy"} role="img" style={{ borderRadius: 6 }}>
                   {on ? <Check size={12} strokeWidth={3.4} /> : null}
                 </span>
                 <div className="min-w-0 flex-1">
@@ -92,13 +122,13 @@ function TodayCard({ metrics, hasAny }: { metrics: MetricSummaryDTO[]; hasAny: b
                         {m.entriesToday > 1 ? ` · ${m.entriesToday} registros` : ""}
                       </>
                     ) : m.periodTarget !== null ? (
-                      `Meta ${metricValue(m, m.periodTarget)}`
+                      `Métrica · meta ${metricValue(m, m.periodTarget)}`
                     ) : (
-                      "Sin registro hoy"
+                      "Métrica · sin registro hoy"
                     )}
                   </div>
                 </div>
-                <button className="btn btn-sm" onClick={() => openCapture(m.id)} aria-label={`Registrar ${m.name}`}>
+                <button className="btn btn-sm" onClick={() => openCapture({ metricId: m.id })} aria-label={`Registrar ${m.name}`}>
                   <Plus size={14} /> <span className="hidden sm:inline">Registrar</span>
                 </button>
               </div>
@@ -107,17 +137,23 @@ function TodayCard({ metrics, hasAny }: { metrics: MetricSummaryDTO[]; hasAny: b
         </>
       ) : (
         <Empty
-          icon={<Gauge size={20} />}
-          title={hasAny ? "No tienes métricas diarias" : "Empieza por una métrica"}
+          icon={<RefreshCw size={20} />}
+          title={hasAny ? "Nada pendiente para hoy" : "Empieza por un hábito o una métrica"}
           action={
-            <Link to="/metricas?nueva=1" className="btn btn-primary btn-sm">
-              <Plus size={14} /> Nueva métrica
-            </Link>
+            <div className="flex flex-wrap gap-2">
+              <Link to="/habitos?nuevo=1" className="btn btn-primary btn-sm">
+                <Plus size={14} /> Nuevo hábito
+              </Link>
+              <Link to="/metricas?nueva=1" className="btn btn-sm">
+                <Gauge size={14} /> Nueva métrica
+              </Link>
+            </div>
           }
         >
-          Aquí verás lo que te toca registrar cada día. Los hábitos y las tareas llegan en la etapa 2.
+          Aquí verás los hábitos que te tocan, tus rutinas y las métricas diarias. Las tareas llegan en la etapa 2.2.
         </Empty>
       )}
+      <HabitLogDialog target={logTarget} onClose={() => setLogTarget(null)} />
     </section>
   );
 }
@@ -161,7 +197,9 @@ function CharacterCard({ d }: { d: DashboardDTO }) {
   );
 }
 
-function WeekCard({ metrics, activeDays30 }: { metrics: MetricSummaryDTO[]; activeDays30: number }) {
+function WeekCard({ metrics, activeDays30, habits }: { metrics: MetricSummaryDTO[]; activeDays30: number; habits: HabitSummaryDTO[] }) {
+  const scored = habits.filter((h) => h.consistency !== null);
+  const habitConsistency = scored.length ? Math.round(scored.reduce((a, h) => a + h.consistency!, 0) / scored.length) : null;
   return (
     <section className="card" aria-labelledby="h-semana">
       <p id="h-semana" className="eyebrow">
@@ -180,7 +218,17 @@ function WeekCard({ metrics, activeDays30 }: { metrics: MetricSummaryDTO[]; acti
             </span>
           </div>
         ))}
-        <div className="row justify-between" style={metrics.length === 0 ? { borderTop: 0 } : undefined}>
+        {habitConsistency !== null ? (
+          <div className="row justify-between" style={metrics.length === 0 ? { borderTop: 0 } : undefined}>
+            <Link to="/habitos" className="text-muted no-underline hover:text-ink" title="Promedio de la consistencia de tus hábitos">
+              Consistencia de hábitos
+            </Link>
+            <span className="num">
+              <b>{habitConsistency} %</b>
+            </span>
+          </div>
+        ) : null}
+        <div className="row justify-between" style={metrics.length === 0 && habitConsistency === null ? { borderTop: 0 } : undefined}>
           <span className="text-muted">Días con registros · 30 días</span>
           <span className="num">
             <b>{activeDays30}</b> <span className="text-muted">de 30</span>

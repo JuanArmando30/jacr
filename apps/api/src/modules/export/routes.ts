@@ -6,9 +6,10 @@ import { Router } from "express";
 import { db, toDay, toNum } from "../../core/db.js";
 import { authed } from "../../core/http.js";
 import { toUserDTO } from "../auth/routes.js";
+import { toHabitDTO, toLogDTO, toRoutineDTO } from "../habits/service.js";
 import { toMetricDTO } from "../metrics/service.js";
 
-export const EXPORT_VERSION = 1;
+export const EXPORT_VERSION = 2;
 
 export const exportRouter = Router();
 
@@ -16,13 +17,16 @@ exportRouter.get(
   "/",
   authed(async (req, res) => {
     const userId = req.user.id;
-    const [user, areas, tags, metrics, entries, activity] = await Promise.all([
+    const [user, areas, tags, metrics, entries, activity, habits, habitLogs, routines] = await Promise.all([
       db.user.findUniqueOrThrow({ where: { id: userId } }),
       db.area.findMany({ where: { userId }, orderBy: { order: "asc" } }),
       db.tag.findMany({ where: { userId }, include: { taggings: true }, orderBy: { name: "asc" } }),
       db.metricDefinition.findMany({ where: { userId }, orderBy: { createdAt: "asc" } }),
       db.metricEntry.findMany({ where: { userId }, orderBy: { recordedAt: "asc" } }),
       db.activityEvent.findMany({ where: { userId }, orderBy: { occurredAt: "asc" } }),
+      db.habit.findMany({ where: { userId }, orderBy: { createdAt: "asc" } }),
+      db.habitLog.findMany({ where: { userId }, orderBy: { date: "asc" } }),
+      db.routine.findMany({ where: { userId }, include: { items: true, runs: true }, orderBy: { createdAt: "asc" } }),
     ]);
     const today = new Date().toISOString().slice(0, 10);
     res.setHeader("Content-Disposition", `attachment; filename="jacr-export-${today}.json"`);
@@ -45,6 +49,9 @@ exportRouter.get(
         note: e.note,
         source: e.source,
       })),
+      habits: habits.map(toHabitDTO),
+      habitLogs: habitLogs.map((l) => ({ habitId: l.habitId, ...toLogDTO(l) })),
+      routines: routines.map((r) => ({ ...toRoutineDTO(r, false), runs: r.runs.map((x) => toDay(x.date)) })),
       activity: activity.map((a) => ({
         id: a.id,
         type: a.type,

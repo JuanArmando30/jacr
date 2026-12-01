@@ -1,5 +1,6 @@
 /** Contrato de respuestas de la API (/api/v1). Fechas locales como AAAA-MM-DD; instantes en ISO UTC. */
 import type { LevelInfo } from "./gamification.js";
+import type { DayState, Frequency, HabitLogStatus, HabitStats, HabitTargetType } from "./habits.js";
 import type { MetricAggregation, MetricDirection, MetricFrequency, MetricValueType } from "./metrics.js";
 import type { Preferences } from "./schemas.js";
 
@@ -104,8 +105,52 @@ export interface HeatDay {
   xp: number;
 }
 
+export interface HabitDTO {
+  id: string;
+  name: string;
+  description: string | null;
+  areaId: string | null;
+  frequency: Frequency;
+  targetType: HabitTargetType;
+  targetValue: number | null;
+  unit: string | null;
+  startDate: string;
+  order: number;
+  archived: boolean;
+  createdAt: string;
+}
+
+export interface HabitSummaryDTO extends HabitDTO, Omit<HabitStats, "days"> {
+  today: { status: HabitLogStatus | null; value: number | null };
+  /** Últimos 14 días, del más antiguo a hoy */
+  last14: { date: string; state: DayState; value: number | null }[];
+}
+
+export interface HabitLogDTO {
+  date: string;
+  status: HabitLogStatus;
+  value: number | null;
+  note: string | null;
+  source: string;
+  routineRunId: string | null;
+}
+
+export interface RoutineDTO {
+  id: string;
+  name: string;
+  description: string | null;
+  areaId: string | null;
+  order: number;
+  archived: boolean;
+  items: { id: string; order: number; habitId: string | null; label: string | null }[];
+  /** ¿Ya se completó hoy? */
+  doneToday: boolean;
+}
+
 export interface DashboardDTO {
   today: string;
+  habits: HabitSummaryDTO[];
+  routines: RoutineDTO[];
   character: { xp: number } & LevelInfo;
   areas: (AreaDTO & LevelInfo)[];
   metrics: MetricSummaryDTO[];

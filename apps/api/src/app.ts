@@ -13,6 +13,7 @@ import { areasRouter } from "./modules/areas/routes.js";
 import { authRouter, meRouter } from "./modules/auth/routes.js";
 import { activityRouter, dashboardRouter } from "./modules/dashboard/routes.js";
 import { exportRouter } from "./modules/export/routes.js";
+import { habitsRouter, routinesRouter } from "./modules/habits/routes.js";
 import { entriesRouter, metricsRouter } from "./modules/metrics/routes.js";
 import { tagsRouter } from "./modules/tags/routes.js";
 
@@ -47,6 +48,8 @@ export function createApp() {
   v1.use("/tags", tagsRouter);
   v1.use("/metrics", metricsRouter);
   v1.use("/entries", entriesRouter);
+  v1.use("/habits", habitsRouter);
+  v1.use("/routines", routinesRouter);
   v1.use("/dashboard", dashboardRouter);
   v1.use("/activity", activityRouter);
   v1.use("/export", exportRouter);

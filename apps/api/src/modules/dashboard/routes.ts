@@ -5,6 +5,7 @@ import { authed } from "../../core/http.js";
 import { addDays, levelFromXp, localDate, type DashboardDTO, type HeatDay } from "../../shared.js";
 import { areaLevel, toActivityDTO, totalXp } from "../activity/service.js";
 import { listAreas } from "../areas/routes.js";
+import { listRoutines, summarizeHabits } from "../habits/service.js";
 import { summarize } from "../metrics/service.js";
 
 /** Días que cubre el heatmap del inicio (53 semanas; la interfaz muestra las que quepan) */
@@ -20,7 +21,7 @@ dashboardRouter.get(
     const heatFrom = addDays(today, -(HEATMAP_DAYS - 1));
     const from30 = addDays(today, -29);
 
-    const [xp, areas, metrics, heatRows, recent] = await Promise.all([
+    const [xp, areas, metrics, heatRows, recent, habits, routines] = await Promise.all([
       totalXp(user.id),
       listAreas(user.id),
       db.metricDefinition.findMany({ where: { userId: user.id, archivedAt: null }, orderBy: { createdAt: "asc" } }),
@@ -31,6 +32,8 @@ dashboardRouter.get(
         _sum: { xp: true },
       }),
       db.activityEvent.findMany({ where: { userId: user.id }, orderBy: { occurredAt: "desc" }, take: 8 }),
+      db.habit.findMany({ where: { userId: user.id, archivedAt: null }, orderBy: [{ order: "asc" }, { createdAt: "asc" }] }),
+      listRoutines(user, false, today),
     ]);
 
     const heatmap: HeatDay[] = heatRows
@@ -39,6 +42,8 @@ dashboardRouter.get(
 
     const out: DashboardDTO = {
       today,
+      habits: await summarizeHabits(user, habits, today),
+      routines,
       character: { xp, ...levelFromXp(xp) },
       areas: areas.filter((a) => !a.archived).map((a) => ({ ...a, ...areaLevel(a.xp) })),
       metrics: await summarize(user, metrics, today),

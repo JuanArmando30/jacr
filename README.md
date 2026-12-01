@@ -2,14 +2,15 @@
 
 **Tu vida como un videojuego, con datos reales.** JACR es un sistema personal de seguimiento: defines qué medir en cada área de tu vida, registras en segundos y ves tu progreso como la evolución de un personaje, sin castigos por los días que no registras.
 
-> Estado: **Etapa 1 (base)**. Métricas configurables, áreas, etiquetas, XP, línea de tiempo, heatmap de actividad, captura rápida y exportación. Tareas, hábitos, diario, inglés (integración con [EnglishPath](https://github.com/JuanArmando30/EnglishPath)), fitness y analítica llegan en las etapas siguientes ([plan](docs/DISENO.md#9-plan-de-desarrollo-por-etapas)).
+> Estado: **Etapa 2.1**. Métricas configurables, **hábitos y rutinas**, áreas, etiquetas, XP, línea de tiempo, heatmap de actividad, captura rápida y exportación. Tareas, objetivos, diario, inglés (integración con [EnglishPath](https://github.com/JuanArmando30/EnglishPath)), fitness y analítica llegan en las etapas siguientes ([plan](docs/DISENO.md#9-plan-de-desarrollo-por-etapas)).
 
 ## Qué hace
 
 - **Métricas configurables**: número, duración, porcentaje, sí/no, escala o texto. Cada una tiene un propósito escrito, una agregación (suma, promedio, mediana…), una frecuencia, una dirección y una meta opcional. Un día sin registro es un hueco, nunca un cero.
+- **Hábitos con rachas flexibles**: diarios, ciertos días o N veces por semana; sí/no, cantidad o duración. Los días de descanso no rompen la racha y la consistencia en 30 días nunca vuelve a cero. Las **rutinas** marcan varios hábitos de un toque.
 - **Áreas de vida = atributos del personaje.** Cada registro suma XP a tu nivel y al atributo de su área. La XP nunca se pierde por inactividad, y la gamificación se puede atenuar o apagar.
 - **Inicio con datos reales**: lo que toca registrar hoy, el periodo actual frente al anterior, tendencias, heatmap de actividad (hasta un año) y últimos registros.
-- **Captura rápida** con la tecla `C`, **paleta de comandos** con `Ctrl/⌘ K` y atajos `G I`, `G M`, `G A`. En móvil la captura se abre como hoja inferior.
+- **Captura rápida** con la tecla `C`, **paleta de comandos** con `Ctrl/⌘ K` y atajos `G I`, `G H`, `G M`, `G A`. En móvil la captura se abre como hoja inferior.
 - **Privacidad**: sesiones revocables en base de datos, contraseñas con argon2id, exportación completa en JSON.
 
 ## Arquitectura

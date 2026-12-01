@@ -30,13 +30,13 @@ import { CommandPalette } from "./CommandPalette";
 
 export const NAV = [
   { to: "/", label: "Inicio", icon: Home, key: "i" },
+  { to: "/habitos", label: "Hábitos", icon: RefreshCw, key: "h" },
   { to: "/metricas", label: "Métricas", icon: Gauge, key: "m" },
 ] as const;
 
 /** Módulos de etapas siguientes: visibles para mostrar el mapa, pero desactivados */
 export const UPCOMING = [
   { label: "Tareas", icon: CheckSquare, stage: 2 },
-  { label: "Hábitos", icon: RefreshCw, stage: 2 },
   { label: "Objetivos", icon: Target, stage: 2 },
   { label: "Diario", icon: BookOpen, stage: 3 },
   { label: "Conocimiento", icon: Layers, stage: 3 },
@@ -47,9 +47,14 @@ export const UPCOMING = [
 
 // ───────────── Contexto de la app (captura, paleta) ─────────────
 
+export interface CaptureTarget {
+  metricId?: string;
+  habitId?: string;
+}
+
 interface AppCtx {
   user: UserDTO;
-  openCapture: (metricId?: string) => void;
+  openCapture: (target?: CaptureTarget) => void;
   openPalette: () => void;
   toggleTheme: () => void;
 }
@@ -122,7 +127,7 @@ function XpBadge({ mode }: { mode: string }) {
 
 export function Layout({ user }: { user: UserDTO }) {
   const [captureOpen, setCaptureOpen] = useState(false);
-  const [captureMetric, setCaptureMetric] = useState<string | undefined>();
+  const [captureTarget, setCaptureTarget] = useState<CaptureTarget | undefined>();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [theme, setTheme] = useState<"dark" | "light">(() => effectiveTheme(user.preferences.theme));
@@ -136,8 +141,8 @@ export function Layout({ user }: { user: UserDTO }) {
   }, [user.preferences.theme]);
   useEffect(() => setDrawer(false), [location.pathname]);
 
-  const openCapture = (metricId?: string) => {
-    setCaptureMetric(metricId);
+  const openCapture = (target?: CaptureTarget) => {
+    setCaptureTarget(target);
     setCaptureOpen(true);
   };
   const toggleTheme = () => {
@@ -156,7 +161,7 @@ export function Layout({ user }: { user: UserDTO }) {
     const k = e.key.toLowerCase();
     if (pendingG) {
       setPendingG(false);
-      const dest = k === "i" ? "/" : k === "m" ? "/metricas" : k === "a" ? "/ajustes" : null;
+      const dest = k === "i" ? "/" : k === "h" ? "/habitos" : k === "m" ? "/metricas" : k === "a" ? "/ajustes" : null;
       if (dest) navigate(dest);
       return;
     }
@@ -218,18 +223,18 @@ export function Layout({ user }: { user: UserDTO }) {
       {/* Móvil: barra inferior con el botón de capturar al centro */}
       <nav aria-label="Navegación móvil" className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-line bg-bg/95 px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
         <MobileTab to="/" icon={<Home size={20} />} label="Inicio" />
-        <MobileTab to="/metricas" icon={<Gauge size={20} />} label="Métricas" />
+        <MobileTab to="/habitos" icon={<RefreshCw size={20} />} label="Hábitos" />
         <button className="my-2 flex h-12 w-12 items-center justify-center rounded-full border-0 bg-accent text-white" onClick={() => openCapture()} aria-label="Capturar">
           <Plus size={22} strokeWidth={2.4} />
         </button>
+        <MobileTab to="/metricas" icon={<Gauge size={20} />} label="Métricas" />
         <button className="flex flex-col items-center gap-0.5 border-0 bg-transparent px-3 py-2 text-[11px] text-muted" onClick={() => setPaletteOpen(true)}>
           <Search size={20} />
           Buscar
         </button>
-        <MobileTab to="/ajustes" icon={<Settings size={20} />} label="Ajustes" />
       </nav>
 
-      <CaptureDialog open={captureOpen} onOpenChange={setCaptureOpen} metricId={captureMetric} />
+      <CaptureDialog open={captureOpen} onOpenChange={setCaptureOpen} target={captureTarget} />
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
     </Ctx.Provider>
   );
