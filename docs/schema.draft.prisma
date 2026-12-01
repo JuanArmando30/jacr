@@ -1,0 +1,771 @@
+// JACR — BORRADOR del esquema (v0.1). Se convertirá en apps/api/prisma/schema.prisma en la Etapa 1
+// y se introducirá por etapas (cada etapa añade sus modelos con su propia migración).
+// Convenciones: ids UUID v7 (ordenables por tiempo), tablas snake_case, instantes en timestamptz (UTC),
+// "días" como DATE local calculada con users.timezone. Todas las tablas de dominio llevan userId.
+// Columnas no soportadas por Prisma (tsvector generado, vector) se añaden con SQL en la migración.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [pg_trgm, unaccent]
+}
+
+// ───────────────────────────── Enums ─────────────────────────────
+
+enum EntityType {
+  TASK
+  PROJECT
+  GOAL
+  MILESTONE
+  HABIT
+  ROUTINE
+  JOURNAL_ENTRY
+  NOTE
+  WORKOUT
+  ENGLISH_SESSION
+  METRIC
+}
+
+enum LinkRelation {
+  RELATED     // relación genérica
+  REFERENCES  // [[enlace]] dentro de una nota/entrada
+  ABOUT       // la reflexión trata sobre X
+  SUPPORTS    // contribuye a X
+}
+
+enum MetricValueType {
+  NUMBER
+  DURATION // minutos
+  PERCENT
+  BOOLEAN
+  SCALE
+  TEXT
+}
+
+enum MetricAggregation {
+  SUM
+  AVG
+  MAX
+  MIN
+  LAST
+  COUNT
+}
+
+enum MetricFrequency {
+  DAILY
+  WEEKLY
+  MONTHLY
+  ADHOC
+}
+
+enum MetricDirection {
+  HIGHER_BETTER
+  LOWER_BETTER
+  NEUTRAL
+}
+
+enum DataSource {
+  MANUAL
+  COMPUTED
+  ROUTINE
+  INTEGRATION
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+  CANCELED
+}
+
+enum ProjectStatus {
+  ACTIVE
+  PAUSED
+  DONE
+  ARCHIVED
+}
+
+enum GoalHorizon {
+  SHORT  // semanas
+  MEDIUM // meses
+  LONG   // año o más
+}
+
+enum GoalStatus {
+  ACTIVE
+  PAUSED
+  ACHIEVED
+  DROPPED
+}
+
+enum GoalProgressMode {
+  MILESTONES
+  TASKS
+  METRIC
+  MANUAL
+}
+
+enum HabitTargetType {
+  BOOLEAN
+  COUNT
+  DURATION
+}
+
+enum JournalType {
+  DAILY
+  WEEKLY_REVIEW
+  MONTHLY_REVIEW
+  FREE
+}
+
+enum NoteKind {
+  NOTE
+  IDEA
+  LEARNING
+  RESOURCE
+}
+
+enum ExerciseCategory {
+  STRENGTH
+  CARDIO
+  MOBILITY
+  SPORT
+  OTHER
+}
+
+enum IntegrationProvider {
+  ENGLISHPATH
+}
+
+enum IntegrationStatus {
+  PENDING
+  ACTIVE
+  REVOKED
+}
+
+enum InsightKind {
+  WEEKLY_SUMMARY
+  TREND
+  CONSISTENT_HABIT
+  NEGLECTED_AREA
+  CO_OCCURRENCE
+}
+
+enum InsightGenerator {
+  RULES
+  LLM
+}
+
+// ───────────────────────────── Identidad ─────────────────────────────
+
+model User {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  email        String   @unique
+  passwordHash String
+  name         String
+  timezone     String   @default("America/Mexico_City") // IANA; se pregunta al registrarse
+  weekStartsOn Int      @default(1) // 1 = lunes
+  preferences  Json     @default("{}") // { units: "metric", theme, gamification: "visible"|"subtle"|"off" }
+  createdAt    DateTime @default(now()) @db.Timestamptz
+  updatedAt    DateTime @updatedAt @db.Timestamptz
+
+  sessions     Session[]
+  areas        Area[]
+  @@map("users")
+}
+
+model Session {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  userId     String   @db.Uuid
+  tokenHash  String   @unique // SHA-256 del token; el token solo existe en la cookie
+  userAgent  String?
+  ip         String?
+  createdAt  DateTime @default(now()) @db.Timestamptz
+  lastUsedAt DateTime @default(now()) @db.Timestamptz
+  expiresAt  DateTime @db.Timestamptz
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+// ───────────────────────────── Transversal ─────────────────────────────
+
+model Area {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  userId     String    @db.Uuid
+  name       String    // "Aprendizaje", "Salud física"...
+  attribute  String?   // nombre de "stat" en la gamificación: "Intelecto", "Vigor"...
+  color      String    // token de la paleta categórica (area-1..area-6)
+  icon       String?
+  order      Int       @default(0)
+  archivedAt DateTime? @db.Timestamptz
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  goals    Goal[]
+  projects Project[]
+  tasks    Task[]
+  habits   Habit[]
+  metrics  MetricDefinition[]
+  notes    Note[]
+  workouts Workout[]
+
+  @@unique([userId, name])
+  @@map("areas")
+}
+
+model Tag {
+  id       String    @id @default(uuid(7)) @db.Uuid
+  userId   String    @db.Uuid
+  name     String
+  taggings Tagging[]
+
+  @@unique([userId, name])
+  @@map("tags")
+}
+
+model Tagging {
+  tagId      String     @db.Uuid
+  entityType EntityType
+  entityId   String     @db.Uuid
+  tag        Tag        @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([tagId, entityType, entityId])
+  @@index([entityType, entityId])
+  @@map("taggings")
+}
+
+/// Relación contextual entre dos entidades cualesquiera (grafo de conocimiento).
+model Link {
+  id         String       @id @default(uuid(7)) @db.Uuid
+  userId     String       @db.Uuid
+  fromType   EntityType
+  fromId     String       @db.Uuid
+  toType     EntityType
+  toId       String       @db.Uuid
+  relation   LinkRelation @default(RELATED)
+  createdAt  DateTime     @default(now()) @db.Timestamptz
+
+  @@unique([fromType, fromId, toType, toId, relation])
+  @@index([toType, toId]) // backlinks
+  @@index([userId])
+  @@map("links")
+}
+
+/// Línea de tiempo unificada. Proyección de lo que ocurrió (no duplica datos: referencia la entidad).
+/// Fuente de: heatmap, "últimos registros", XP y, en el futuro, insights.
+model ActivityEvent {
+  id         String     @id @default(uuid(7)) @db.Uuid
+  userId     String     @db.Uuid
+  type       String     // "habit.completed" | "task.completed" | "workout.logged" | "english.session" | ...
+  entityType EntityType
+  entityId   String     @db.Uuid
+  areaId     String?    @db.Uuid
+  occurredAt DateTime   @db.Timestamptz
+  localDate  DateTime   @db.Date
+  xp         Int        @default(0)
+  summary    String     // texto corto para la línea de tiempo
+  meta       Json       @default("{}")
+
+  @@unique([entityType, entityId, type]) // idempotente; deshacer = borrar la fila
+  @@index([userId, localDate])
+  @@index([userId, areaId, localDate])
+  @@map("activity_events")
+}
+
+// ───────────────────────────── Métricas ─────────────────────────────
+
+model MetricDefinition {
+  id           String            @id @default(uuid(7)) @db.Uuid
+  userId       String            @db.Uuid
+  areaId       String?           @db.Uuid
+  goalId       String?           @db.Uuid
+  name         String
+  slug         String
+  description  String            // propósito: obligatorio
+  valueType    MetricValueType
+  unit         String?
+  scaleMin     Int?              // para SCALE
+  scaleMax     Int?
+  scaleLabels  Json?             // { "1": "muy bajo", ... }
+  aggregation  MetricAggregation
+  frequency    MetricFrequency
+  direction    MetricDirection   @default(NEUTRAL)
+  periodTarget Decimal?          @db.Decimal(14, 4)
+  source       DataSource        @default(MANUAL) // MANUAL | COMPUTED
+  computeKey   String?           // p. ej. "fitness.distance_km" (solo COMPUTED)
+  archivedAt   DateTime?         @db.Timestamptz
+  createdAt    DateTime          @default(now()) @db.Timestamptz
+
+  area    Area?         @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  goal    Goal?         @relation(fields: [goalId], references: [id], onDelete: SetNull)
+  entries MetricEntry[]
+  habits  Habit[]       @relation("HabitAutoMetric")
+  goalsMeasured Goal[]  @relation("GoalTargetMetric")
+
+  @@unique([userId, slug])
+  @@map("metric_definitions")
+}
+
+/// Solo para métricas MANUAL. Las COMPUTED no guardan valores (se calculan desde la fuente).
+model MetricEntry {
+  id           String           @id @default(uuid(7)) @db.Uuid
+  definitionId String           @db.Uuid
+  valueNum     Decimal?         @db.Decimal(14, 4)
+  valueText    String?
+  recordedAt   DateTime         @db.Timestamptz
+  localDate    DateTime         @db.Date
+  note         String?
+  createdAt    DateTime         @default(now()) @db.Timestamptz
+  definition   MetricDefinition @relation(fields: [definitionId], references: [id], onDelete: Cascade)
+
+  @@index([definitionId, recordedAt])
+  @@map("metric_entries")
+}
+
+// ───────────────────────────── Tareas, proyectos y objetivos ─────────────────────────────
+
+model Goal {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  userId         String           @db.Uuid
+  areaId         String?          @db.Uuid
+  title          String
+  description    String?
+  why            String?          // motivación: la razón detrás del objetivo
+  horizon        GoalHorizon
+  status         GoalStatus       @default(ACTIVE)
+  progressMode   GoalProgressMode
+  manualProgress Int?             // 0..100 (modo MANUAL)
+  targetMetricId String?          @db.Uuid // modo METRIC
+  baselineValue  Decimal?         @db.Decimal(14, 4)
+  targetValue    Decimal?         @db.Decimal(14, 4)
+  startDate      DateTime?        @db.Date
+  targetDate     DateTime?        @db.Date
+  achievedAt     DateTime?        @db.Timestamptz
+  createdAt      DateTime         @default(now()) @db.Timestamptz
+
+  area         Area?             @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  targetMetric MetricDefinition? @relation("GoalTargetMetric", fields: [targetMetricId], references: [id], onDelete: SetNull)
+  milestones   Milestone[]
+  tasks        Task[]
+  projects     Project[]
+  habits       GoalHabit[]
+  metrics      MetricDefinition[]
+
+  @@index([userId, status])
+  @@map("goals")
+}
+
+model Milestone {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  goalId      String    @db.Uuid
+  title       String
+  dueDate     DateTime? @db.Date
+  completedAt DateTime? @db.Timestamptz
+  order       Int       @default(0)
+  goal        Goal      @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  tasks       Task[]
+
+  @@map("milestones")
+}
+
+model GoalHabit {
+  goalId  String @db.Uuid
+  habitId String @db.Uuid
+  goal    Goal   @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  habit   Habit  @relation(fields: [habitId], references: [id], onDelete: Cascade)
+
+  @@id([goalId, habitId])
+  @@map("goal_habits")
+}
+
+model Project {
+  id          String        @id @default(uuid(7)) @db.Uuid
+  userId      String        @db.Uuid
+  areaId      String?       @db.Uuid
+  goalId      String?       @db.Uuid
+  name        String
+  description String?
+  status      ProjectStatus @default(ACTIVE)
+  createdAt   DateTime      @default(now()) @db.Timestamptz
+  area        Area?         @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  goal        Goal?         @relation(fields: [goalId], references: [id], onDelete: SetNull)
+  tasks       Task[]
+
+  @@map("projects")
+}
+
+model Task {
+  id           String     @id @default(uuid(7)) @db.Uuid
+  userId       String     @db.Uuid
+  title        String
+  notes        String?
+  status       TaskStatus @default(TODO)
+  priority     Int        @default(4) // 1 (urgente) .. 4 (sin prioridad), estilo Todoist
+  dueDate      DateTime?  @db.Date
+  dueTime      String?    // "HH:mm" local, opcional
+  projectId    String?    @db.Uuid
+  goalId       String?    @db.Uuid
+  milestoneId  String?    @db.Uuid
+  areaId       String?    @db.Uuid
+  parentTaskId String?    @db.Uuid
+  order        Float      @default(0) // orden fraccional para drag & drop
+  completedAt  DateTime?  @db.Timestamptz
+  createdAt    DateTime   @default(now()) @db.Timestamptz
+
+  project   Project?   @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  goal      Goal?      @relation(fields: [goalId], references: [id], onDelete: SetNull)
+  milestone Milestone? @relation(fields: [milestoneId], references: [id], onDelete: SetNull)
+  area      Area?      @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  parent    Task?      @relation("Subtasks", fields: [parentTaskId], references: [id], onDelete: Cascade)
+  subtasks  Task[]     @relation("Subtasks")
+
+  @@index([userId, status, dueDate])
+  @@map("tasks")
+}
+
+// ───────────────────────────── Hábitos y rutinas ─────────────────────────────
+
+model Habit {
+  id            String          @id @default(uuid(7)) @db.Uuid
+  userId        String          @db.Uuid
+  areaId        String?         @db.Uuid
+  name          String
+  description   String?
+  /// { type: "daily" } | { type: "weekly_times", times: 3 } | { type: "days", days: [1,3,5] } | { type: "every_n_days", n: 2 }
+  frequency     Json
+  targetType    HabitTargetType @default(BOOLEAN)
+  targetValue   Decimal?        @db.Decimal(10, 2)
+  unit          String?
+  /// Auto-completado: se marca solo cuando la métrica calculada alcanza el umbral ese día
+  autoMetricId  String?         @db.Uuid
+  autoThreshold Decimal?        @db.Decimal(10, 2)
+  restDays      Json            @default("[]") // días de la semana de descanso planificado
+  startDate     DateTime        @db.Date
+  archivedAt    DateTime?       @db.Timestamptz
+  createdAt     DateTime        @default(now()) @db.Timestamptz
+
+  area         Area?             @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  autoMetric   MetricDefinition? @relation("HabitAutoMetric", fields: [autoMetricId], references: [id], onDelete: SetNull)
+  logs         HabitLog[]
+  goals        GoalHabit[]
+  routineItems RoutineItem[]
+
+  @@map("habits")
+}
+
+model HabitLog {
+  id           String      @id @default(uuid(7)) @db.Uuid
+  habitId      String      @db.Uuid
+  date         DateTime    @db.Date // día local
+  value        Decimal?    @db.Decimal(10, 2)
+  completed    Boolean     @default(true)
+  note         String?
+  source       DataSource  @default(MANUAL) // MANUAL | ROUTINE | INTEGRATION (auto)
+  routineRunId String?     @db.Uuid
+  createdAt    DateTime    @default(now()) @db.Timestamptz
+  habit        Habit       @relation(fields: [habitId], references: [id], onDelete: Cascade)
+  routineRun   RoutineRun? @relation(fields: [routineRunId], references: [id], onDelete: SetNull)
+
+  @@unique([habitId, date])
+  @@map("habit_logs")
+}
+
+model Routine {
+  id          String        @id @default(uuid(7)) @db.Uuid
+  userId      String        @db.Uuid
+  name        String        // "Rutina de mañana"
+  description String?
+  archivedAt  DateTime?     @db.Timestamptz
+  items       RoutineItem[]
+  runs        RoutineRun[]
+
+  @@map("routines")
+}
+
+model RoutineItem {
+  id        String  @id @default(uuid(7)) @db.Uuid
+  routineId String  @db.Uuid
+  order     Int
+  habitId   String? @db.Uuid // si es null, es un paso sin hábito asociado
+  label     String?
+  routine   Routine @relation(fields: [routineId], references: [id], onDelete: Cascade)
+  habit     Habit?  @relation(fields: [habitId], references: [id], onDelete: SetNull)
+
+  @@map("routine_items")
+}
+
+model RoutineRun {
+  id          String     @id @default(uuid(7)) @db.Uuid
+  routineId   String     @db.Uuid
+  date        DateTime   @db.Date
+  completedAt DateTime   @default(now()) @db.Timestamptz
+  routine     Routine    @relation(fields: [routineId], references: [id], onDelete: Cascade)
+  habitLogs   HabitLog[]
+
+  @@unique([routineId, date])
+  @@map("routine_runs")
+}
+
+// ───────────────────────────── Diario y conocimiento ─────────────────────────────
+
+model JournalEntry {
+  id          String      @id @default(uuid(7)) @db.Uuid
+  userId      String      @db.Uuid
+  type        JournalType @default(DAILY)
+  date        DateTime    @db.Date
+  periodStart DateTime?   @db.Date // revisiones
+  periodEnd   DateTime?   @db.Date
+  title       String?
+  content     String      // Markdown
+  mood        Int?        // 1..5 (cualitativa)
+  energy      Int?        // 1..5
+  dataSummary Json?       // resumen de datos del periodo congelado al crear la revisión
+  createdAt   DateTime    @default(now()) @db.Timestamptz
+  updatedAt   DateTime    @updatedAt @db.Timestamptz
+  // search tsvector GENERATED (SQL)
+
+  @@index([userId, date])
+  @@map("journal_entries")
+}
+
+model Note {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  userId     String    @db.Uuid
+  areaId     String?   @db.Uuid
+  kind       NoteKind  @default(NOTE)
+  title      String
+  content    String    // Markdown con [[enlaces]] → se sincronizan a links(REFERENCES)
+  sourceUrl  String?
+  pinned     Boolean   @default(false)
+  archivedAt DateTime? @db.Timestamptz
+  createdAt  DateTime  @default(now()) @db.Timestamptz
+  updatedAt  DateTime  @updatedAt @db.Timestamptz
+  area       Area?     @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  // search tsvector GENERATED (SQL) · embedding vector (Etapa 7, SQL)
+
+  @@index([userId, updatedAt])
+  @@map("notes")
+}
+
+// ───────────────────────────── Integraciones ─────────────────────────────
+
+model IntegrationConnection {
+  id              String              @id @default(uuid(7)) @db.Uuid
+  userId          String              @db.Uuid
+  provider        IntegrationProvider
+  status          IntegrationStatus   @default(PENDING)
+  secretEncrypted String              // AES-256-GCM con clave de entorno (se necesita para verificar HMAC)
+  lastEventAt     DateTime?           @db.Timestamptz
+  createdAt       DateTime            @default(now()) @db.Timestamptz
+  revokedAt       DateTime?           @db.Timestamptz
+  events          IntegrationEvent[]
+
+  @@unique([userId, provider])
+  @@map("integration_connections")
+}
+
+/// Bandeja de entrada: payload crudo, idempotente, reprocesable.
+model IntegrationEvent {
+  id            String                @id @default(uuid(7)) @db.Uuid
+  connectionId  String                @db.Uuid
+  externalId    String                // id del evento en el outbox de EnglishPath
+  type          String
+  schemaVersion Int
+  occurredAt    DateTime              @db.Timestamptz
+  payload       Json
+  receivedAt    DateTime              @default(now()) @db.Timestamptz
+  processedAt   DateTime?             @db.Timestamptz
+  error         String?
+  connection    IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, externalId])
+  @@index([processedAt])
+  @@map("integration_events")
+}
+
+// ───────────────────────────── Inglés ─────────────────────────────
+
+model EnglishSession {
+  id           String     @id @default(uuid(7)) @db.Uuid
+  userId       String     @db.Uuid
+  source       DataSource // INTEGRATION | MANUAL
+  externalId   String?    // attemptId de EnglishPath, o "vocab:<fecha>" para el agregado diario
+  module       String     // reading | listening | writing | speaking | grammar | vocabulary | evaluation | other
+  skill        String
+  level        String?    // A1..C2
+  contentId    String?
+  contentTitle String?
+  score        Decimal?   @db.Decimal(5, 2) // null = no evaluable
+  correct      Int        @default(0)
+  total        Int        @default(0)
+  durationSec  Int
+  isAssessment Boolean    @default(false)
+  description  String?    // sesiones manuales
+  occurredAt   DateTime   @db.Timestamptz
+  localDate    DateTime   @db.Date
+
+  @@unique([userId, source, externalId])
+  @@index([userId, localDate])
+  @@index([userId, skill, occurredAt])
+  @@map("english_sessions")
+}
+
+model EnglishWordEvent {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  userId     String   @db.Uuid
+  externalId String
+  wordId     String
+  word       String
+  fromStatus String
+  toStatus   String   // developing | mastered
+  occurredAt DateTime @db.Timestamptz
+
+  @@unique([userId, externalId])
+  @@index([userId, toStatus, occurredAt])
+  @@map("english_word_events")
+}
+
+model EnglishLevelChange {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  userId     String   @db.Uuid
+  externalId String
+  skill      String   // overall | reading | listening | writing | speaking
+  level      String
+  reason     String
+  occurredAt DateTime @db.Timestamptz
+
+  @@unique([userId, externalId])
+  @@map("english_level_changes")
+}
+
+model EnglishEvaluation {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  userId        String   @db.Uuid
+  externalId    String
+  type          String   // placement | diagnostic | progress | level | unit
+  level         String?
+  score         Decimal? @db.Decimal(5, 2)
+  sectionScores Json
+  passed        Boolean?
+  occurredAt    DateTime @db.Timestamptz
+
+  @@unique([userId, externalId])
+  @@map("english_evaluations")
+}
+
+model EnglishSnapshot {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  userId     String   @db.Uuid
+  date       DateTime @db.Date
+  levels     Json     // { overall, reading, listening, writing, speaking }
+  vocabulary Json     // { total, mastered, developing, toLearn, due }
+  grammar    Json     // { mastered, developing, toLearn }
+  topErrors  Json     // [{ category, count }] últimos 30 días
+  occurredAt DateTime @db.Timestamptz
+
+  @@unique([userId, date])
+  @@map("english_snapshots")
+}
+
+// ───────────────────────────── Fitness ─────────────────────────────
+
+model Exercise {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  userId         String?          @db.Uuid // null = catálogo base del sistema
+  name           String
+  category       ExerciseCategory
+  primaryMuscle  String?
+  tracksWeight   Boolean          @default(false)
+  tracksReps     Boolean          @default(false)
+  tracksDistance Boolean          @default(false)
+  tracksDuration Boolean          @default(false)
+  archivedAt     DateTime?        @db.Timestamptz
+  usages         WorkoutExercise[]
+
+  @@unique([userId, name])
+  @@map("exercises")
+}
+
+model Workout {
+  id          String            @id @default(uuid(7)) @db.Uuid
+  userId      String            @db.Uuid
+  areaId      String?           @db.Uuid
+  title       String?
+  activity    String            // "Fuerza", "Correr", "Ciclismo", "Fútbol"...
+  startedAt   DateTime          @db.Timestamptz
+  localDate   DateTime          @db.Date
+  durationMin Int?
+  distanceM   Int?              // actividades continuas (cardio)
+  rpe         Int?              // esfuerzo percibido 1..10
+  notes       String?
+  createdAt   DateTime          @default(now()) @db.Timestamptz
+  area        Area?             @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  exercises   WorkoutExercise[]
+
+  @@index([userId, localDate])
+  @@map("workouts")
+}
+
+model WorkoutExercise {
+  id         String       @id @default(uuid(7)) @db.Uuid
+  workoutId  String       @db.Uuid
+  exerciseId String       @db.Uuid
+  order      Int
+  notes      String?
+  workout    Workout      @relation(fields: [workoutId], references: [id], onDelete: Cascade)
+  exercise   Exercise     @relation(fields: [exerciseId], references: [id], onDelete: Restrict)
+  sets       WorkoutSet[]
+
+  @@map("workout_exercises")
+}
+
+model WorkoutSet {
+  id                String          @id @default(uuid(7)) @db.Uuid
+  workoutExerciseId String          @db.Uuid
+  setNumber         Int
+  reps              Int?
+  weightKg          Decimal?        @db.Decimal(7, 2)
+  durationSec       Int?
+  distanceM         Int?
+  rpe               Decimal?        @db.Decimal(3, 1)
+  isWarmup          Boolean         @default(false)
+  workoutExercise   WorkoutExercise @relation(fields: [workoutExerciseId], references: [id], onDelete: Cascade)
+
+  @@map("workout_sets")
+}
+
+// ───────────────────────────── Gamificación e inteligencia ─────────────────────────────
+
+/// Las definiciones de logros viven en código (reglas deterministas y testeables).
+model UserAchievement {
+  userId        String   @db.Uuid
+  achievementId String   // p. ej. "fitness.workouts.10"
+  unlockedAt    DateTime @default(now()) @db.Timestamptz
+  evidence      Json     @default("{}")
+
+  @@id([userId, achievementId])
+  @@map("user_achievements")
+}
+
+model Insight {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  userId      String           @db.Uuid
+  kind        InsightKind
+  periodStart DateTime         @db.Date
+  periodEnd   DateTime         @db.Date
+  title       String
+  body        String
+  evidence    Json             // datos exactos que sustentan el insight
+  generatedBy InsightGenerator
+  model       String?          // si generatedBy = LLM
+  createdAt   DateTime         @default(now()) @db.Timestamptz
+  dismissedAt DateTime?        @db.Timestamptz
+
+  @@index([userId, createdAt])
+  @@map("insights")
+}

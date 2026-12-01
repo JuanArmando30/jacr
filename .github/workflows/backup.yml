@@ -1,0 +1,45 @@
+name: Respaldo diario de la base de datos
+
+# Copia diaria de Neon con pg_dump, CIFRADA con una frase de paso antes de guardarse.
+# En un repositorio público los artefactos los puede descargar cualquier usuario de GitHub:
+# por eso el archivo sin cifrar nunca sale del runner.
+#
+# Secretos del repositorio necesarios (Settings → Secrets and variables → Actions):
+#   NEON_DATABASE_URL   cadena de conexión DIRECTA de Neon (sin "-pooler")
+#   BACKUP_PASSPHRASE   frase de paso larga; guárdala también en tu gestor de contraseñas
+# Restaurar: gpg --decrypt jacr.dump.gpg > jacr.dump && pg_restore -d "$URL" jacr.dump
+
+on:
+  schedule:
+    - cron: "45 8 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Comprobar secretos
+        env:
+          URL: ${{ secrets.NEON_DATABASE_URL }}
+          PASS: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          if [ -z "$URL" ] || [ -z "$PASS" ]; then echo "Faltan NEON_DATABASE_URL o BACKUP_PASSPHRASE: respaldo omitido."; echo "SKIP=1" >> "$GITHUB_ENV"; fi
+      - name: pg_dump (Postgres 17) y cifrado
+        if: env.SKIP != '1'
+        env:
+          URL: ${{ secrets.NEON_DATABASE_URL }}
+          PASS: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          docker run --rm -e URL postgres:17 pg_dump --format=custom --no-owner "$URL" > jacr.dump
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$PASS" --symmetric --cipher-algo AES256 -o jacr.dump.gpg jacr.dump
+          shred -u jacr.dump
+          ls -lh jacr.dump.gpg
+      - uses: actions/upload-artifact@v4
+        if: env.SKIP != '1'
+        with:
+          name: jacr-backup-${{ github.run_id }}
+          path: jacr.dump.gpg
+          retention-days: 14

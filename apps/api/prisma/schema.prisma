@@ -1,0 +1,231 @@
+// JACR — esquema de base de datos. Cada etapa añade sus modelos con su propia migración
+// (borrador completo en docs/schema.draft.prisma).
+// Convenciones: ids UUID v7 (ordenables por tiempo), tablas snake_case, instantes en timestamptz (UTC),
+// "días" como DATE local calculada con users.timezone. Todas las tablas de dominio llevan user_id.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────────── Enums ─────────────────────────────
+
+enum EntityType {
+  TASK
+  PROJECT
+  GOAL
+  MILESTONE
+  HABIT
+  ROUTINE
+  JOURNAL_ENTRY
+  NOTE
+  WORKOUT
+  ENGLISH_SESSION
+  METRIC
+  METRIC_ENTRY
+}
+
+enum MetricValueType {
+  NUMBER
+  DURATION
+  PERCENT
+  BOOLEAN
+  SCALE
+  TEXT
+}
+
+enum MetricAggregation {
+  SUM
+  AVG
+  MEDIAN
+  MAX
+  MIN
+  LAST
+  COUNT
+}
+
+enum MetricFrequency {
+  DAILY
+  WEEKLY
+  MONTHLY
+  ADHOC
+}
+
+enum MetricDirection {
+  HIGHER_BETTER
+  LOWER_BETTER
+  NEUTRAL
+}
+
+enum DataSource {
+  MANUAL
+  COMPUTED
+  ROUTINE
+  INTEGRATION
+}
+
+// ───────────────────────────── Identidad ─────────────────────────────
+
+model User {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  name         String
+  timezone     String   @default("America/Mexico_City") // IANA
+  weekStartsOn Int      @default(1) @map("week_starts_on") // 1 = lunes, 0 = domingo
+  preferences  Json     @default("{}") // { gamification: "visible"|"subtle"|"off", theme }
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  sessions       Session[]
+  areas          Area[]
+  tags           Tag[]
+  metrics        MetricDefinition[]
+  metricEntries  MetricEntry[]
+  activityEvents ActivityEvent[]
+
+  @@map("users")
+}
+
+model Session {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  tokenHash  String   @unique @map("token_hash") // SHA-256 del token; el token solo existe en la cookie
+  userAgent  String?  @map("user_agent")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastUsedAt DateTime @default(now()) @map("last_used_at") @db.Timestamptz(3)
+  expiresAt  DateTime @map("expires_at") @db.Timestamptz(3)
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+/// Límite de peticiones compartido entre instancias serverless.
+model RateLimit {
+  key     String   @id
+  hits    Int
+  resetAt DateTime @map("reset_at") @db.Timestamptz(3)
+
+  @@map("rate_limits")
+}
+
+// ───────────────────────────── Transversal ─────────────────────────────
+
+model Area {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  name       String
+  attribute  String? // "stat" de la gamificación: "Intelecto", "Vigor"...
+  icon       String?
+  order      Int       @default(0)
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  metrics MetricDefinition[]
+
+  @@unique([userId, name])
+  @@map("areas")
+}
+
+model Tag {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  name      String
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  taggings  Tagging[]
+
+  @@unique([userId, name])
+  @@map("tags")
+}
+
+model Tagging {
+  tagId      String     @map("tag_id") @db.Uuid
+  entityType EntityType @map("entity_type")
+  entityId   String     @map("entity_id") @db.Uuid
+  tag        Tag        @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([tagId, entityType, entityId])
+  @@index([entityType, entityId])
+  @@map("taggings")
+}
+
+/// Línea de tiempo unificada: referencia la entidad, no duplica sus datos.
+/// Fuente del heatmap, de "últimos registros" y de la XP.
+model ActivityEvent {
+  id         String     @id @default(uuid(7)) @db.Uuid
+  userId     String     @map("user_id") @db.Uuid
+  type       String // "metric.recorded" | "habit.completed" | ...
+  entityType EntityType @map("entity_type")
+  entityId   String     @map("entity_id") @db.Uuid
+  areaId     String?    @map("area_id") @db.Uuid
+  occurredAt DateTime   @map("occurred_at") @db.Timestamptz(3)
+  localDate  DateTime   @map("local_date") @db.Date
+  xp         Int        @default(0)
+  summary    String
+  meta       Json       @default("{}")
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([entityType, entityId, type]) // idempotente; deshacer = borrar la fila
+  @@index([userId, localDate])
+  @@index([userId, areaId, localDate])
+  @@map("activity_events")
+}
+
+// ───────────────────────────── Métricas ─────────────────────────────
+
+model MetricDefinition {
+  id           String            @id @default(uuid(7)) @db.Uuid
+  userId       String            @map("user_id") @db.Uuid
+  areaId       String?           @map("area_id") @db.Uuid
+  name         String
+  slug         String
+  description  String // propósito: obligatorio
+  valueType    MetricValueType   @map("value_type")
+  unit         String?
+  scaleMin     Int?              @map("scale_min")
+  scaleMax     Int?              @map("scale_max")
+  scaleLabels  Json?             @map("scale_labels")
+  aggregation  MetricAggregation
+  frequency    MetricFrequency
+  direction    MetricDirection   @default(NEUTRAL)
+  periodTarget Decimal?          @map("period_target") @db.Decimal(14, 4)
+  source       DataSource        @default(MANUAL)
+  computeKey   String?           @map("compute_key")
+  archivedAt   DateTime?         @map("archived_at") @db.Timestamptz(3)
+  createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  user         User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  area         Area?             @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  entries      MetricEntry[]
+
+  @@unique([userId, slug])
+  @@map("metric_definitions")
+}
+
+/// Solo para métricas MANUAL. Las COMPUTED no guardan valores: se calculan desde su fuente.
+model MetricEntry {
+  id           String           @id @default(uuid(7)) @db.Uuid
+  userId       String           @map("user_id") @db.Uuid
+  definitionId String           @map("definition_id") @db.Uuid
+  valueNum     Decimal?         @map("value_num") @db.Decimal(14, 4)
+  valueText    String?          @map("value_text")
+  recordedAt   DateTime         @map("recorded_at") @db.Timestamptz(3)
+  localDate    DateTime         @map("local_date") @db.Date
+  note         String?
+  source       DataSource       @default(MANUAL)
+  createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  definition   MetricDefinition @relation(fields: [definitionId], references: [id], onDelete: Cascade)
+
+  @@index([definitionId, localDate])
+  @@index([userId, localDate])
+  @@map("metric_entries")
+}

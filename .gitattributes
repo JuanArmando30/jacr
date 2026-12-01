@@ -1,0 +1,6 @@
+# Finales de línea uniformes (LF) en el repositorio, aunque se edite en Windows
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff2 binary
